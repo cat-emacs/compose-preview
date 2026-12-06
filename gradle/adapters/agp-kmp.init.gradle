@@ -1,8 +1,10 @@
-// Android KMP compatibility adapter for AGP 9.3.x.
+// Android KMP compatibility adapter.
 //
 // AGP's public Variant API exposes the KMP host-test component, but not the
 // resource APK and runtime R jar that layoutlib needs. Keep the two internal
-// artifact lookups isolated in this version-gated adapter.
+// artifact lookups isolated in this capability-gated adapter. Do not reject
+// newer AGP versions by number: required classes and artifacts are probed at
+// the point of use so compatible patch/minor releases keep working.
 
 static String androidGradlePluginVersion(Object component) {
     try {
@@ -23,7 +25,7 @@ static Object internalArtifact(Object component, String name) {
         return type.getField("INSTANCE").get(null)
     } catch (ReflectiveOperationException error) {
         throw new GradleException(
-                "compose-preview: AGP 9.3 KMP adapter could not access ${name}", error)
+                "compose-preview: Android KMP adapter could not access ${name} for AGP ${androidGradlePluginVersion(component)}", error)
     }
 }
 
@@ -117,11 +119,11 @@ gradle.beforeProject { project ->
         if (androidComponents == null) {
             return
         }
-        def version = androidGradlePluginVersion(androidComponents)
-        if (!(version ==~ /9\.3(?:\..*)?/)) {
-            throw new GradleException(
-                    "compose-preview: Android KMP supports AGP 9.3.x; found ${version}")
-        }
+        // Resolve the version for an actionable diagnostic if a required
+        // capability is absent, but do not impose a brittle version ceiling.
+        // AGP 9.4.x retains these KMP APIs; future releases are accepted when
+        // the required host-test and artifact capabilities remain available.
+        androidGradlePluginVersion(androidComponents)
         androidComponents.finalizeDsl {
             def android = project.extensions.findByName("kotlin")
                     ?.targets?.findByName("android")

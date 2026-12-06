@@ -10,7 +10,7 @@
 | Layoutlib | `17.0.4` |
 | Preview detector | `32.5.1` |
 | CLI / renderer JDK | 21+ |
-| Internal Android KMP artifact adapter | AGP 9.3.x only |
+| Internal Android KMP artifact adapter | Capability-gated; AGP 9.3.x and 9.4.x expected, newer versions probed |
 | Preview component | main only |
 
 Detector and layoutlib use stable releases. The standalone renderer has no stable
@@ -31,9 +31,11 @@ process. The Emacs inspector can consume compatible component metadata, but
 finding tree classes in the renderer JAR does not establish extraction support.
 
 Android resource, MultiPreview and PreviewParameter rendering and independent
-AGP 9.3 KMP resources have been exercised locally. Release/platform CI covers
-installation, launchers and doctor, not full rendering on every OS. CLI runtime
-compatibility does not imply every project supports that JDK for Gradle.
+AGP 9.3 KMP resources have been exercised locally. The KMP adapter no longer
+rejects AGP versions by number: it probes the required host-test and artifact
+capabilities, so compatible 9.4.x releases can proceed. Release/platform CI
+covers installation, launchers and doctor, not full rendering on every OS. CLI
+runtime compatibility does not imply every project supports that JDK for Gradle.
 
 ## JVM policy
 
@@ -70,7 +72,8 @@ During this Preview invocation, the adapter enables Android resources on the
 existing host-test compilation, preserving its other options and source sets.
 When absent it creates a temporary host test. These are invocation-local changes,
 not edits to user build files or persistent changes to ordinary Gradle builds.
-The AGP version gate and resource-artifact validation remain enforced.
+The adapter's capability checks and resource-artifact validation remain enforced;
+unsupported API or artifact changes fail explicitly at the point of use.
 
 ### Manifest placeholders
 

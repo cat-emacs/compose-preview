@@ -35,8 +35,9 @@ an already identified target. Project metadata can be obtained separately with
 Only the **main** component is supported. Keep entry `--project` separate from
 owning `--build-root` in composites. Pass explicit `--module`, `--build-root`,
 `--module-root`, `--variant`, `--component main`, and `--component-name` equal to
-variant when consuming metadata. KMP's internal artifact adapter is AGP 9.3.x
-only. CLI 0.1.6 enables resources on an existing KMP host test for this Preview
+variant when consuming metadata. KMP's internal artifact adapter is capability-gated
+and does not reject AGP 9.4.x by version; it fails only when required host-test or
+artifact APIs are unavailable. CLI 0.1.6 enables resources on an existing KMP host test for this Preview
 invocation; older releases reject a disabled existing host test. Confirm the
 installed version before diagnosing that error. CLI 0.1.7 also fills missing
 dependency-AAR Manifest placeholders for existing hosts; 0.1.6 only does so for

@@ -498,7 +498,7 @@ def adapterDirectory = System.getenv("COMPOSE_PREVIEW_ADAPTER_DIRECTORY")
 if (adapterDirectory == null) {
     throw new GradleException("compose-preview: COMPOSE_PREVIEW_ADAPTER_DIRECTORY is required")
 }
-apply from: new File(adapterDirectory, "agp-9.3-kmp.init.gradle")
+apply from: new File(adapterDirectory, "agp-kmp.init.gradle")
 
 gradle.beforeProject { project ->
     if (project.path != targetModulePath || !ownsProject(project)) {

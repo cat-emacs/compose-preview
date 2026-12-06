@@ -66,6 +66,8 @@ does not wrap Android CLI yet.
 A real AGP 9.3 KMP project verified this boundary without project changes:
 direct `androidMain` failed before rendering, while its Android application host
 successfully rendered the same three Preview configurations and component trees.
+The KMP adapter is capability-gated rather than pinned to one AGP minor version;
+AGP 9.4.x is allowed to proceed when its host-test and artifact APIs are present.
 Do not silently retarget a KMP module to a host: resources, dependencies and
 Manifest configuration can differ.
 

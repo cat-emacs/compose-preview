@@ -101,7 +101,7 @@ class EngineTest {
         assertFalse(root.resolve("build/selected").exists())
     }
     @Test fun `KMP adapter configures existing host resources without replacing user compilations`() {
-        val adapter=assets().resolve("gradle/adapters/agp-9.3-kmp.init.gradle")
+        val adapter=assets().resolve("gradle/adapters/agp-kmp.init.gradle")
         val buildRoot=System.getenv("COMPOSE_PREVIEW_BUILD_ROOT") ?: root.toString()
         root.resolve("settings.gradle").writeText("rootProject.name='host-adapter'\n")
         root.resolve("build.gradle").writeText("""
@@ -110,7 +110,7 @@ class EngineTest {
                 def owningRoot = new File('${buildRoot.replace("\\","/")}')
                 doLast {
                     def loader = new GroovyClassLoader(getClass().classLoader)
-                    loader.parseClass('package com.android; class Version { public static final String ANDROID_GRADLE_PLUGIN_VERSION = "9.3.0" }')
+                    loader.parseClass('package com.android; class Version { public static final String ANDROID_GRADLE_PLUGIN_VERSION = "9.4.0" }')
                     def hostType = loader.parseClass('package com.android.build.api.dsl; class KotlinMultiplatformAndroidHostTestCompilation { String name; boolean includeAndroidResources; boolean returnDefaultValues = true; String sourceSet = "customSources" }')
                     def componentType = loader.parseClass('class Components { def callback; def finalizeDsl(c) { callback = c }; def selector() { this }; def withName(n) { this }; def onVariants(s,c) {} }')
                     for (state in ['missing','disabled','enabled']) {
@@ -147,7 +147,7 @@ class EngineTest {
         assertEquals("all-host-states",root.resolve("build/passed").readText())
     }
     @Test fun `KMP Manifest fallback is lazy and preserves explicit host and main placeholders`() {
-        val adapter=assets().resolve("gradle/adapters/agp-9.3-kmp.init.gradle")
+        val adapter=assets().resolve("gradle/adapters/agp-kmp.init.gradle")
         root.resolve("settings.gradle").writeText("rootProject.name='placeholder-adapter'\n")
         root.resolve("build.gradle").writeText("""
             def loader = new GroovyClassLoader(getClass().classLoader)
