@@ -65,20 +65,19 @@ jobs:
         with:
           name: cli-distribution
           path: artifacts
-      - name: Verify checksums and unpack without source checkout
+      - name: Verify both distribution checksums
         shell: bash
-        env:
-          VERSION: ${{ inputs.version }}
+        working-directory: artifacts
         run: |
-          cd artifacts
           if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi
-          if [ "$RUNNER_OS" = Windows ]; then unzip -q "compose-preview-$VERSION.zip" -d ../installed; else mkdir ../installed; tar -xzf "compose-preview-$VERSION.tar.gz" -C ../installed; fi
       - name: Unix launcher smoke
         if: runner.os != 'Windows'
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
         run: |
+          mkdir installed
+          tar -xzf "artifacts/compose-preview-$VERSION.tar.gz" -C installed
           CLI="$GITHUB_WORKSPACE/installed/compose-preview-$VERSION/bin/compose-preview"
           cd "$RUNNER_TEMP"
           "$CLI" --help
@@ -90,6 +89,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
+          Expand-Archive -LiteralPath "artifacts/compose-preview-$env:VERSION.zip" -DestinationPath installed
           $cli = "$env:GITHUB_WORKSPACE/installed/compose-preview-$env:VERSION/bin/compose-preview.bat"
           Set-Location $env:RUNNER_TEMP
           & $cli --help
