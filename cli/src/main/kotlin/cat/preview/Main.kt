@@ -37,7 +37,7 @@ internal val projectCoreVersion: String by lazy {
 }
 
 internal const val OWNER = "cat-emacs-compose-preview-v1"
-internal val versions = mapOf("renderer" to "0.0.1-alpha17", "layoutlib" to "17.0.4", "detector" to "32.5.1")
+internal val versions = mapOf("renderer" to "0.0.1-alpha18", "layoutlib" to "17.1.1", "detector" to "32.5.1")
 internal val skipped = setOf(".git", ".gradle", ".idea", "build", "node_modules", "__pycache__")
 internal val suffixes = setOf("kt", "kts", "java", "groovy", "xml", "properties", "toml", "gradle", "jar", "aar", "png", "webp", "jpg", "jpeg", "svg", "ttf", "otf", "json")
 internal class Failure(
@@ -92,11 +92,21 @@ internal fun buildEnvironment(gradleJavaHome: Path? = null): String = hash(listO
         "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "GRADLE_OPTS").associateWith { System.getenv(it) }
 ))
 
+// Explicit models carry their own renderer classpath, independent of CLI defaults.
+internal fun legacyRenderer(model: JsonObject) = model.strings("rendererClassPath").any {
+    Path.of(it).name in setOf("compose-preview-renderer-0.0.1-alpha16.jar", "compose-preview-renderer-0.0.1-alpha17.jar")
+}
+internal fun launcherSources(model: JsonObject, assets: Path): List<Path> {
+    val directory = assets.resolve("renderer")
+    return listOf(directory.resolve("ComposePreviewRenderLauncher.java"),
+        directory.resolve(if (legacyRenderer(model)) "legacy/RendererApi.java" else "RendererApi.java"))
+}
+
 internal fun rendererEnvironment(model: JsonObject, assets: Path): String {
     val executable = Path.of(model.text("javaExecutable")!!).toRealPath()
     val layoutlib = Path.of(model.text("layoutlibPath")!!)
     return hash(listOf(
-        assets.resolve("renderer/ComposePreviewRenderLauncher.java").readText(),
+        launcherSources(model, assets).map { it.readText() },
         executable.toString(), stamp(executable), stamp(executable.parent.parent.resolve("release")),
         files(layoutlib, false).map { listOf(it.toString(), stamp(it)) },
         model.text("fontsPath")?.let { fonts -> files(Path.of(fonts), false).map { listOf(it.toString(), stamp(it)) } }
@@ -114,7 +124,7 @@ internal class Options(arguments: List<String>) {
         command = args.firstOrNull() ?: "help"
         action = if (command == "cache") args.getOrNull(1) else null
         val booleans = setOf("no-build", "reuse", "no-daemon", "clean", "dry-run", "apply", "help", "require-previews")
-        val known = booleans + setOf("project", "module", "variant", "gradle-java-home", "model", "file", "method", "preview-id", "out", "overrides", "result-file", "previous-result", "cache-dir", "input-root", "build-root", "module-root", "component", "component-name", "timeout", "build-timeout", "renderer-version", "layoutlib-version", "detector-version", "java-option", "older-than", "keep", "expect-ids")
+        val known = booleans + setOf("project", "module", "variant", "gradle-java-home", "model", "file", "method", "preview-id", "out", "overrides", "result-file", "previous-result", "cache-dir", "input-root", "build-root", "module-root", "component", "component-name", "timeout", "build-timeout", "renderer-version", "layoutlib-version", "detector-version", "at-millis", "java-option", "older-than", "keep", "expect-ids")
         var index = if (command == "cache") 2 else 1
         while (index < args.size) {
             val argument = args[index++]
@@ -125,6 +135,17 @@ internal class Options(arguments: List<String>) {
             val value = if (key in booleans) "true" else parts.getOrNull(1) ?: args.getOrNull(index++) ?: throw Failure("Missing --$key value", "input")
             values.getOrPut(key) { mutableListOf() }.add(value)
         }
+    }
+    val animationTimes: List<Long> = parseAnimationTimes()
+    private fun parseAnimationTimes(): List<Long> {
+        if (all("at-millis").isEmpty()) return emptyList()
+        if (command != "render") throw Failure("--at-millis requires render", "input")
+        val times = all("at-millis").flatMap { it.split(',') }.map { value ->
+            value.trim().toLongOrNull()?.takeIf { it in 0L..3_600_000L }
+                ?: throw Failure("--at-millis expects integer milliseconds in 0..3600000", "input")
+        }.distinct().sorted()
+        if (times.size > 60) throw Failure("--at-millis accepts at most 60 distinct timestamps", "input")
+        return times
     }
     fun get(key: String, default: String? = null): String? = values[key]?.lastOrNull() ?: default
     fun all(key: String): List<String> = values[key].orEmpty()
@@ -350,20 +371,23 @@ internal class Engine(val options: Options, val assets: Path, val processes: Pro
         }
     }
     fun compileLauncher(model: JsonObject): Path {
-        val source = assets.resolve("renderer/ComposePreviewRenderLauncher.java")
-        val key = hash(listOf(source.readText(), 21, javaHomeIdentity(Path.of(model.text("javaExecutable")!!).parent.parent), model.strings("rendererClassPath").map { listOf(it, stamp(Path.of(it))) }))
+        val sources = launcherSources(model, assets)
+        val key = hash(listOf(sources.map { it.readText() }, 21, javaHomeIdentity(Path.of(model.text("javaExecutable")!!).parent.parent), model.strings("rendererClassPath").map { listOf(it, stamp(Path.of(it))) }))
         val directory = cache.resolve("launchers").resolve(key)
         locked(directory) {
-            if (!directory.resolve("ComposePreviewRenderLauncher.class").exists()) {
+            if (sources.any { !directory.resolve(it.nameWithoutExtension + ".class").isRegularFile() }) {
                 val javac = Path.of(model.text("javaExecutable")!!).parent.resolve(if (isWindows) "javac.exe" else "javac")
-                processes.run(listOf(javac.toString(), "-nowarn", "--release", "21", "-cp", model.strings("rendererClassPath").joinToString(File.pathSeparator), "-d", directory.toString(), source.toString()), timeout=options.seconds("build-timeout",600))
+                processes.run(listOf(javac.toString(), "-nowarn", "--release", "21", "-cp", model.strings("rendererClassPath").joinToString(File.pathSeparator), "-d", directory.toString()) + sources.map { it.toString() }, timeout=options.seconds("build-timeout",600))
             }
         }
         return directory
     }
     fun render(): Pair<JsonObject,Int> {
+        val atMillis = options.animationTimes
         val compiled = timed("prepare-model") { prepare() }
         val model = compiled.model
+        if (atMillis.isNotEmpty() && legacyRenderer(model))
+            throw Failure("--at-millis requires renderer alpha18; rebuild with the default renderer", "unsupported")
         val environmentBefore = environment(PreviewTarget.fromModel(model).buildRoot)
         val previews = timed("declaration-selection") { declarations(model, options.path("file"), options.get("method")) }
         val overrides = options.path("overrides")?.let { readJson(it) } ?: JsonObject()
@@ -373,8 +397,9 @@ internal class Engine(val options: Options, val assets: Path, val processes: Pro
             ?: throw Failure("Compiled artifacts disappeared before render", "stale-model")
         val backend = rendererEnvironment(model, assets)
         val requestIdentity = hash(listOf(model, compiled.inputs, compiledArtifacts, backend,
-            previews, overrides, options.get("preview-id"), options.all("java-option")))
-        if (options.flag("reuse") && !options.flag("clean")) {
+            previews, overrides, options.get("preview-id"), options.all("java-option"), atMillis))
+        // Static image reuse does not validate all frames and the manifest.
+        if (atMillis.isEmpty() && options.flag("reuse") && !options.flag("clean")) {
             options.path("previous-result")?.let { previous ->
                 try {
                     val old = readJson(previous)
@@ -399,6 +424,7 @@ internal class Engine(val options: Options, val assets: Path, val processes: Pro
             }
         }
         decision("images",when {
+            atMillis.isNotEmpty() -> "animation-requested"
             options.flag("clean") -> "clean-requested"
             !options.flag("reuse") -> "refresh-requested"
             options.path("previous-result") == null -> "previous-result-missing"
@@ -411,6 +437,7 @@ internal class Engine(val options: Options, val assets: Path, val processes: Pro
                 throw Failure("Output directory must be empty", "input")
             atomicJson(directory.resolve(".compose-preview-run.json"), obj("owner" to OWNER, "created" to Instant.now().epochSecond))
             val (settings, details) = settings(model, previews, directory, overrides, options.get("preview-id"))
+            if (atMillis.isNotEmpty()) settings.add("atMillis", gson.toJsonTree(atMillis))
             val settingsPath = directory.resolve("settings.json")
             atomicJson(settingsPath, settings)
             val beforeArtifacts = compiledArtifacts
@@ -434,12 +461,8 @@ internal class Engine(val options: Options, val assets: Path, val processes: Pro
             }
             rows.forEach { element ->
                 val row = element.asJsonObject
-                row.text("imagePath")?.takeIf { it.isNotEmpty() }?.let { image ->
-                    val path = directory.resolve(image).normalize()
-                    if (!path.startsWith(directory) || (path.exists() && !path.toRealPath().startsWith(directory.toRealPath())))
-                        throw Failure("Image escapes output directory", "protocol")
-                    row.addProperty("imagePath", path.toString())
-                }
+                validateOutputs(directory, row, atMillis)
+                if (row.has("error")) status = 1
                 details[row.text("previewId")]?.entrySet()?.forEach { (key,value) -> row.add(key,value) }
             }
             val result = obj("schemaVersion" to 1, "status" to if (global != null) "failed" else if (stale) "stale" else if (status != 0) "partial" else "ready",
@@ -480,6 +503,30 @@ internal class Engine(val options: Options, val assets: Path, val processes: Pro
             } catch (_: Exception) { /* Never prune active, unowned, or malformed runs. */ }
         } }
         return obj("schemaVersion" to 1, "status" to "ready", "dryRun" to !options.flag("apply"), "paths" to paths)
+    }
+}
+
+// A missing file is a card failure. Never expose a path outside this run.
+internal fun validateOutputs(directory: Path, row: JsonObject, atMillis: List<Long>) {
+    fun resolve(owner: JsonObject, key: String): Path? {
+        val raw = owner.text(key)?.takeIf { it.isNotBlank() } ?: return null
+        val path = directory.resolve(raw).normalize()
+        if (!path.startsWith(directory) || (path.exists() && !path.toRealPath().startsWith(directory.toRealPath())))
+            throw Failure("Renderer output escapes output directory", "protocol")
+        owner.addProperty(key, path.toString())
+        return path.takeIf { it.isRegularFile() && it.fileSize() > 0 }
+    }
+    val png = resolve(row, "imagePath")
+    if (png == null && !row.has("error")) row.add("error", obj("message" to "Renderer did not produce a PNG"))
+    if (atMillis.isEmpty()) return
+    val animation = row.getAsJsonObject("animation")
+    val manifest = animation?.let { resolve(it, "manifestPath") }
+    val frames = animation?.array("frames")?.map { it.asJsonObject }.orEmpty()
+    val images = frames.mapNotNull { resolve(it, "imagePath") }
+    if (manifest == null || images.distinct().size != atMillis.size ||
+        frames.map { it.get("timeMillis")?.asLong } != atMillis) {
+        row.remove("animation")
+        if (!row.has("error")) row.add("error", obj("message" to "Renderer did not produce all requested animation frames and manifest"))
     }
 }
 
@@ -590,6 +637,7 @@ Target options: --build-root DIR --module-root DIR --component main --component-
 Input options: --input-root DIR (repeat for dependency builds; always extends baseline roots)
 Model options: --reuse --no-build --no-daemon --clean --cache-dir DIR
 Render options: --preview-id ID --overrides JSON --method FQN --result-file FILE
+               --at-millis 0,150,300 (animation frames, up to 60 timestamps)
                --timeout SECONDS --build-timeout SECONDS --java-option=-Xmx1536m
 Preview checks: --require-previews --expect-ids id1,id2 --expect-ids @ids.txt
 stdout is one schemaVersion=1 JSON object with --json; build/render logs use stderr.
@@ -609,7 +657,9 @@ fun main(arguments: Array<String>) {
         when (options.command) {
             "doctor" -> {
                 val java = Path.of(System.getProperty("java.home"),"bin",if(isWindows) "java.exe" else "java")
-                val resources = home.resolve("gradle/preview.init.gradle").exists() && home.resolve("renderer/ComposePreviewRenderLauncher.java").exists()
+                val resources = listOf("gradle/preview.init.gradle", "gradle/adapters/agp-kmp.init.gradle",
+                    "renderer/ComposePreviewRenderLauncher.java", "renderer/RendererApi.java", "renderer/legacy/RendererApi.java")
+                    .all { home.resolve(it).isRegularFile() }
                 if (!resources) code=2
                 obj("schemaVersion" to 1,"status" to if(resources) "ready" else "missing-setup","java" to java.toString(),"javaVersion" to System.getProperty("java.version"),
                     "resources" to resources,"minimumJavaVersion" to 21,
@@ -618,9 +668,10 @@ fun main(arguments: Array<String>) {
                     "gradleJavaHome" to engine.jvmSelection().javaHome,
                     "gradleJavaSource" to engine.jvmSelection().source,
                     "sdk" to (System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME")),
-                    "versions" to versions,"authRequired" to false,
+                    "versions" to versions.mapValues { options.version(it.key) },"authRequired" to false,
                     "capabilities" to obj("componentTree" to false,"inflateOnly" to false,
-                        "warmRenderer" to false,"staticCallbacks" to (options.version("renderer") == "0.0.1-alpha17"),"projectSync" to false,
+                        "warmRenderer" to false,"staticCallbacks" to (options.version("renderer") in setOf("0.0.1-alpha17", "0.0.1-alpha18")),
+                        "animationFrames" to (options.version("renderer") == "0.0.1-alpha18"),"projectSync" to false,
                         "projectBackend" to "android-project-core", "projectCoreVersion" to projectCoreVersion,
                         "backend" to "studio-launcher"))
             }

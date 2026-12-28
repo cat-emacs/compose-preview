@@ -25,7 +25,10 @@ repositories {
     maven("https://repo.gradle.org/gradle/libs-releases")
 }
 kotlin { jvmToolchain(21) }
+// Compile the on-demand launcher against the published ABI without bundling it in the CLI.
+val rendererProbe = configurations.create("rendererProbe") { isTransitive = false }
 dependencies {
+    rendererProbe("com.android.tools.compose:compose-preview-renderer:0.0.1-alpha18")
     implementation("org.cat-emacs:android-project-core:0.1.7")
     implementation("com.google.code.gson:gson:2.13.2")
     testImplementation(kotlin("test-junit5"))
@@ -62,7 +65,9 @@ tasks.test {
     })
     systemProperty("preview.test.gradle.home", gradle.gradleHomeDir!!.absolutePath)
     inputs.property("projectCoreVersion", resolvedProjectCoreVersion)
+    inputs.files(rendererProbe)
     doFirst {
+        systemProperty("preview.test.renderer", rendererProbe.singleFile.absolutePath)
         systemProperty("preview.test.core.version", resolvedProjectCoreVersion.get())
         systemProperty("preview.test.classpath", sourceSets.main.get().runtimeClasspath.asPath)
     }

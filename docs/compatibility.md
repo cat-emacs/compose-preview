@@ -6,36 +6,39 @@
 
 | Dependency | Pin / requirement |
 | --- | --- |
-| Standalone renderer | `0.0.1-alpha17` |
-| Layoutlib | `17.0.4` |
+| Standalone renderer | `0.0.1-alpha18` |
+| Layoutlib | `17.1.1` |
 | Preview detector | `32.5.1` |
 | CLI / renderer JDK | 21+ |
-| Internal Android KMP artifact adapter | Capability-gated; AGP 9.3.x and 9.4.x expected, newer versions probed |
+| Internal Android KMP artifact adapter | Capability-gated; no fixed AGP minor version |
 | Preview component | main only |
 
 Detector and layoutlib use stable releases. The standalone renderer has no stable
-release yet; it remains pinned to alpha17 rather than an unreleased Studio build.
+release yet; the CLI uses the published alpha18 JAR, not a Studio source build.
 
-The Java adapter uses the published renderer, not private Studio patches. It
-refreshes project classes before each top-level screenshot through alpha17's
-public API. Without this isolation a failed composition can contaminate later
-cards or hide missing-class errors.
+The detector expands annotations and assigns IDs before rendering. The alpha18
+adapter disables renderer rediscovery even for bare @Preview annotations. It
+uses RenderConfiguration for static images, applies the renderer's device defaults
+for density, and renews the project classloader between cards. Explicit alpha16/17
+static overrides use a separate legacy adapter. Both launcher source files are
+part of the launcher and image cache keys.
 
-Static callbacks run through alpha17. A `LaunchedEffect` probe matched its settled
-reference PNG, but arbitrary animation, network data and unscoped coroutine work
-are not guaranteed to settle.
+With `--at-millis`, the CLI renders static images first: alpha18 can return blank
+frames without reporting a failed composition. It then uses a fresh project
+classloader for animation sampling and checks instance identity, timestamps,
+manifest and frame files. Animation requests may reuse a fresh model but never
+reuse a previous run's images. The frame PNGs are the visual reference; sampled
+property values in the upstream manifest can lag a frame. Frame sampling does not
+simulate user input or guarantee arbitrary coroutine or network completion.
 
-Warm renderer reuse, component-tree extraction, inflate-only and interactive /
-animation Preview are not enabled. Each render invocation uses a cold owned
-process. The Emacs inspector can consume compatible component metadata, but
-finding tree classes in the renderer JAR does not establish extraction support.
+Warm renderer reuse, component-tree extraction, inflate-only and interactive
+Preview remain disabled. Each render invocation uses a cold owned process.
 
-Android resource, MultiPreview and PreviewParameter rendering and independent
-AGP 9.3 KMP resources have been exercised locally. The KMP adapter no longer
-rejects AGP versions by number: it probes the required host-test and artifact
-capabilities, so compatible 9.4.x releases can proceed. Release/platform CI
-covers installation, launchers and doctor, not full rendering on every OS. CLI
-runtime compatibility does not imply every project supports that JDK for Gradle.
+Local AGP 9.4.1 Android library and KMP fixtures exercised resources, MultiPreview,
+PreviewParameter, settled LaunchedEffect output and animation frames on Java 21.
+Release/platform CI covers installation, launchers and doctor, not full rendering
+on every OS. CLI runtime compatibility does not imply every project supports that
+JDK for Gradle.
 
 ## JVM policy
 

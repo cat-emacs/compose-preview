@@ -85,12 +85,12 @@ JAVA_HOME; set `compose-preview-gradle-java-home' if Gradle needs another JDK."
   :type '(choice (const nil) directory)
   :group 'compose-preview)
 
-(defcustom compose-preview-layoutlib-version "17.0.4"
+(defcustom compose-preview-layoutlib-version "17.1.1"
   "Version of the Android Studio layoutlib artifacts."
   :type 'string
   :group 'compose-preview)
 
-(defcustom compose-preview-renderer-version "0.0.1-alpha17"
+(defcustom compose-preview-renderer-version "0.0.1-alpha18"
   "Version of Android Studio's standalone Compose preview renderer."
   :type 'string
   :group 'compose-preview)

@@ -89,6 +89,13 @@ card errors. Verify PNG files exist and use an available image-viewing tool when
 the request is visual; reporting paths alone is not visual validation. Preserve
 per-card identities and parameter instances in the report.
 
+For explicit animation frames, check that `doctor` reports
+`capabilities.animationFrames: true`. Add `--at-millis 0,250,500` to `render`,
+preferably with one discovered `--preview-id`. Inspect `results[].animation.frames`
+for the requested times and PNGs, not just the static `imagePath`. Check
+`animation.manifestPath` for unsupported animations. Identical frames do not
+prove motion. Animation runs always regenerate images, even with `--reuse`.
+
 ## Keep the renderer and project JDK separate
 
 CLI/renderer use Java 21+. Project Gradle can use a different JDK:
@@ -156,5 +163,5 @@ Report exact target, requested/actual build JVM, renderer versions, freshness,
 healthy/failed card counts, image/output paths and diagnostics. Preserve the
 original nonzero exit status when collecting logs. PNG rendering does not imply
 runtime app correctness or cross-platform rendering support. Warm rendering,
-component-tree extraction, inflate-only and interactive/animation preview remain
+component-tree extraction, inflate-only and interactive preview remain
 disabled; do not claim them from class presence or doctor success.

@@ -65,6 +65,8 @@ class EngineTest {
         assertEquals(21,result["minimumJavaVersion"].asInt)
         assertTrue(Runtime.version().feature() >= 21)
         assertTrue(result.getAsJsonObject("capabilities")["staticCallbacks"].asBoolean)
+        assertTrue(result.getAsJsonObject("capabilities")["animationFrames"].asBoolean)
+        assertEquals("32.5.1", result.getAsJsonObject("versions").text("detector"))
         assertFalse(result.getAsJsonObject("capabilities")["warmRenderer"].asBoolean)
     }
     @Test fun `Preview embeds project core and preserves build environment and configuration cache`() {
@@ -326,10 +328,10 @@ class EngineTest {
             assertFailsWith<Failure> { it.prepare() }
         }
     }
-    @Test fun `launcher failure results support both renderer ABIs and nonnull empty image paths`() {
-        val source=assets().resolve("renderer/ComposePreviewRenderLauncher.java").readText()
-        val method=source.substring(source.indexOf("    private static PreviewScreenshotResult failureResult("),
-            source.indexOf("    private static Integer resolveDensityDpi("))
+    @Test fun `legacy failure results support alpha16 and alpha17 and nonnull empty image paths`() {
+        val source=assets().resolve("renderer/legacy/RendererApi.java").readText()
+        val method=source.substring(source.indexOf("    static PreviewScreenshotResult failureResult("),
+            source.indexOf("    static Integer resolveDensityDpi("))
         val java=Path.of(System.getProperty("java.home"),"bin",if(isWindows) "java.exe" else "java")
         val javac=java.resolveSibling(if(isWindows) "javac.exe" else "javac")
         for (modern in listOf(false,true)) {
@@ -366,11 +368,13 @@ class EngineTest {
             assertEquals(0,run.waitFor(),output)
         }
     }
-    @Test fun `launcher refreshes project classes per card using only the public renderer API`() {
-        val source=assets().resolve("renderer/ComposePreviewRenderLauncher.java").readText()
-        val method=source.substring(source.indexOf("    private static void refreshProjectClasses("),
-            source.indexOf("    private static PreviewScreenshotResult failureResult("))
-        assertTrue(source.indexOf("refreshProjectClasses(renderer, settings);") < source.indexOf("renderer.render(screenshot, outputFolder)"))
+    @Test fun `legacy launcher refreshes project classes when supported`() {
+        val source=assets().resolve("renderer/legacy/RendererApi.java").readText()
+        val method=source.substring(source.indexOf("    static void refreshProjectClasses("),
+            source.indexOf("    static PreviewScreenshotResult failureResult("))
+        val launcher = assets().resolve("renderer/ComposePreviewRenderLauncher.java").readText()
+        val refresh = launcher.indexOf("RendererApi.refreshProjectClasses(renderer, settings);")
+        assertTrue(refresh >= 0 && refresh < launcher.indexOf("RendererApi.render(renderer, screenshot,"))
         val java=Path.of(System.getProperty("java.home"),"bin",if(isWindows) "java.exe" else "java")
         val javac=java.resolveSibling(if(isWindows) "javac.exe" else "javac")
         for (modern in listOf(false,true)) {
@@ -379,11 +383,13 @@ class EngineTest {
             directory.resolve("RefreshProbe.java").writeText("""
                 import java.util.*;
                 public class RefreshProbe {
+                    static class ComposePreviewRenderLauncher {
+                        static List<String> readStrings(JsonObject settings, String name) {
+                            return List.of(name.equals("classPath") ? "all.jar" : "project.jar");
+                        }
+                    }
                     public static class JsonObject {}
                     public static class Renderer { public int calls; $api }
-                    static List<String> readStrings(JsonObject settings, String name) {
-                        return List.of(name.equals("classPath") ? "all.jar" : "project.jar");
-                    }
                     $method
                     public static void main(String[] args) throws Exception {
                         Renderer renderer=new Renderer();
@@ -401,14 +407,78 @@ class EngineTest {
             assertEquals(0,run.waitFor(),output)
         }
     }
+    @Test fun `alpha18 launcher compiles against the real renderer and preserves bare preview identity`() {
+        val jar = Path.of(System.getProperty("preview.test.renderer"))
+        assertEquals("compose-preview-renderer-${versions.getValue("renderer")}.jar", jar.name)
+        val (_, model) = fixture()
+        model.add("rendererClassPath", JsonArray().apply { add(jar.toString()) })
+        val classes = engine(options()) { it.compileLauncher(model) }
+        java.net.URLClassLoader(arrayOf(classes.toUri().toURL(), jar.toUri().toURL()),
+            ClassLoader.getPlatformClassLoader()).use { loader ->
+            val api = loader.loadClass("RendererApi")
+            val factory = api.declaredMethods.single { it.name == "screenshot" }.apply { isAccessible = true }
+            val card = factory.invoke(null, "demo.ScreenKt.Card", emptyList<Any>(), emptyMap<String,String>(), "card-id", "demo.Wrapper")
+            assertEquals(false, card.javaClass.getMethod("getDiscoverPreviews").invoke(card))
+            assertEquals("demo.Wrapper", card.javaClass.getMethod("getPreviewWrapperFqn").invoke(card))
+            val failure = api.declaredMethods.single { it.name == "failureResult" }.apply { isAccessible = true }
+            val row = failure.invoke(null, card, IllegalStateException("expected"))
+            assertEquals("card-id", row.javaClass.getMethod("getPreviewId").invoke(row))
+            assertEquals("", row.javaClass.getMethod("getImagePath").invoke(row))
+            assertNotNull(row.javaClass.getMethod("getError").invoke(row))
+        }
+    }
+    @Test fun `animation sampling validates timestamps before building and rejects non-render commands`() {
+        assertEquals(listOf(0L, 250L, 500L), options("--at-millis", "500, 250", "--at-millis=250,0").animationTimes)
+        assertEquals(listOf(3_600_000L), options("--at-millis", "3600000").animationTimes)
+        assertTrue(options().animationTimes.isEmpty())
+        for (invalid in listOf("", "10,", "-1", "1.5", "3600001", (0..60).joinToString(","))) {
+            assertEquals("input", assertFailsWith<Failure> { options("--at-millis", invalid) }.kind)
+        }
+        assertFailsWith<Failure> { Options(listOf("list", "--at-millis", "0")) }
+    }
+    @Test fun `animation paths stay inside the run and missing frames fail only their card`() {
+        val times = listOf(0L, 250L)
+        fun row() = obj("imagePath" to "static.png", "animation" to obj("manifestPath" to "manifest.json",
+            "frames" to times.map { obj("timeMillis" to it, "imagePath" to "$it.png") }))
+        for (name in listOf("static.png", "manifest.json", "0.png", "250.png")) root.resolve(name).writeText("data")
+        val healthy = row()
+        validateOutputs(root, healthy, times)
+        assertFalse(healthy.has("error"))
+        val animation = healthy.getAsJsonObject("animation")
+        assertEquals(root.resolve("manifest.json").toString(), animation.text("manifestPath"))
+        assertEquals(root.resolve("250.png").toString(), animation.array("frames")[1].asJsonObject.text("imagePath"))
+        val wrongTimes = row()
+        validateOutputs(root, wrongTimes, listOf(0L, 251L))
+        assertTrue(wrongTimes.has("error"))
+        val escape = row()
+        escape.getAsJsonObject("animation").array("frames")[1].asJsonObject.addProperty("imagePath", "../outside.png")
+        assertEquals("protocol", assertFailsWith<Failure> { validateOutputs(root, escape, times) }.kind)
+        root.resolve("250.png").deleteExisting()
+        val missing = row()
+        validateOutputs(root, missing, times)
+        assertTrue(missing.has("error"))
+        assertFalse(missing.has("animation"))
+        val failed = obj("error" to obj("message" to "composition failed"), "imagePath" to "")
+        validateOutputs(root, failed, times)
+        assertEquals("composition failed", failed.getAsJsonObject("error").text("message"))
+    }
+    @Test fun `legacy launcher selection uses the model rather than the CLI default`() {
+        val (_, model) = fixture()
+        for (version in listOf("alpha16", "alpha17", "alpha18")) {
+            model.add("rendererClassPath", JsonArray().apply { add("compose-preview-renderer-0.0.1-$version.jar") })
+            val source = launcherSources(model, assets()).last()
+            assertTrue(source.isRegularFile())
+            assertEquals(version != "alpha18", source.parent.name == "legacy")
+        }
+    }
     @Test fun `default renderer pins agree across CLI frontend and Gradle`() {
-        assertEquals("0.0.1-alpha17",versions["renderer"])
+        assertEquals("0.0.1-alpha18",versions["renderer"])
         assertTrue(assets().resolve("lisp/compose-preview.el").readText().contains("compose-preview-renderer-version \"${versions["renderer"]}\""))
         assertTrue(assets().resolve("gradle/preview.init.gradle").readText().contains("?: \"${versions["renderer"]}\""))
         assertEquals("32.5.1",versions["detector"])
         assertTrue(assets().resolve("lisp/compose-preview.el").readText().contains("compose-preview-detector-version \"${versions["detector"]}\""))
         assertTrue(assets().resolve("gradle/preview.init.gradle").readText().contains("?: \"${versions["detector"]}\""))
-        assertEquals("17.0.4",versions["layoutlib"])
+        assertEquals("17.1.1",versions["layoutlib"])
         assertTrue(assets().resolve("lisp/compose-preview.el").readText().contains("compose-preview-layoutlib-version \"${versions["layoutlib"]}\""))
         assertTrue(assets().resolve("gradle/preview.init.gradle").readText().contains("?: \"${versions["layoutlib"]}\""))
     }
@@ -422,12 +492,17 @@ class EngineTest {
         Files.createDirectories(home.resolve("renderer"))
         val launcher=home.resolve("renderer/ComposePreviewRenderLauncher.java")
         launcher.writeText("original adapter")
+        val api=launcher.resolveSibling("RendererApi.java")
+        api.writeText("original API")
         val before=rendererEnvironment(model,home)
         runtime.resolve("bridge.jar").writeText("changed runtime")
         val changed=rendererEnvironment(model,home)
         assertNotEquals(before,changed)
         launcher.writeText("updated adapter")
-        assertNotEquals(changed,rendererEnvironment(model,home))
+        val updated=rendererEnvironment(model,home)
+        assertNotEquals(changed,updated)
+        api.writeText("updated API")
+        assertNotEquals(updated,rendererEnvironment(model,home))
     }
     @Test fun `model content tampering invalidates receipt`() {
         val (path, model)=fixture()

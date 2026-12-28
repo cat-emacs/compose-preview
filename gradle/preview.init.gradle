@@ -36,8 +36,8 @@ import java.nio.file.StandardCopyOption
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
-def layoutlibVersion = System.getenv("COMPOSE_PREVIEW_LAYOUTLIB_VERSION") ?: "17.0.4"
-def rendererVersion = System.getenv("COMPOSE_PREVIEW_RENDERER_VERSION") ?: "0.0.1-alpha17"
+def layoutlibVersion = System.getenv("COMPOSE_PREVIEW_LAYOUTLIB_VERSION") ?: "17.1.1"
+def rendererVersion = System.getenv("COMPOSE_PREVIEW_RENDERER_VERSION") ?: "0.0.1-alpha18"
 def targetModulePath = System.getenv("COMPOSE_PREVIEW_MODULE_PATH")
 def targetVariant = System.getenv("COMPOSE_PREVIEW_VARIANT") ?: "debug"
 def modelFilePath = System.getenv("COMPOSE_PREVIEW_MODEL_FILE")

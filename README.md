@@ -188,6 +188,7 @@ absolute paths. Rendering consumes saved source, not unsaved editor buffers.
 | --- | --- |
 | `--out DIR` | Write to a new or empty directory; otherwise use a new cached run |
 | `--method FQN` / `--preview-id ID` | Select a method/card returned by discovery |
+| `--at-millis 0,250,500` | Also sample animation frames at explicit timestamps (render only) |
 | `--reuse` | Reuse a validated compiled model; build if stale |
 | `--previous-result FILE` | With `--reuse`, also permit validated image reuse |
 | `--no-build` | Require fresh compiled state; fail instead of building |
@@ -206,6 +207,22 @@ and timings go to stderr. Keep the streams separate when collecting evidence.
 | **0** | Operation succeeded, including zero declarations by default | Expected cards and PNGs exist; enable a preview check when emptiness must fail |
 | **1** | Partial card failures, stale inputs, or a failed preview check | `status`, `stale`, card errors, or `error.code` |
 | **2** | Input, setup, build or global failure | `error.kind`, `error.message`, stderr |
+
+### Sample animation frames
+
+With the alpha18 renderer, use a preview ID from `list` to limit the work:
+
+```sh
+compose-preview render --project /work/app --module :app --variant debug \
+  --preview-id "$PREVIEW_ID" --at-millis 0,250,500 --require-previews --json
+```
+
+The CLI keeps the normal static `results[].imagePath` and reports each instance's
+`animation.manifestPath` and `animation.frames[]` (`timeMillis`, absolute `imagePath`).
+Timestamps are sorted and deduplicated; give up to 60 distinct integers from 0
+through 3,600,000 ms. Static cards can produce identical frames. Check the
+manifest for detected and unsupported animations. This is not an interactive
+session; the Emacs panel continues to request static PNGs.
 
 ### Require expected previews
 

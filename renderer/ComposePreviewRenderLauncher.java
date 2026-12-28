@@ -11,14 +11,11 @@ import com.android.tools.render.Renderer;
 import com.android.tools.render.common.PreviewRenderingResult;
 import com.android.tools.render.common.PreviewScreenshot;
 import com.android.tools.render.common.PreviewScreenshotResult;
-import com.android.tools.render.common.ScreenshotError;
 import com.android.tools.render.common.ScreenshotPreviewElement;
 import com.android.tools.render.compose.ComposeScreenshot;
 import com.android.tools.render.framework.IJFramework;
-import com.android.tools.configurations.Configuration;
 import com.android.tools.preview.ComposePreviewElement;
 import com.android.tools.preview.ComposePreviewElementInstance;
-import com.android.tools.preview.PreviewConfigurationKt;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -66,15 +63,9 @@ public final class ComposePreviewRenderLauncher {
         new File(outputFolder).mkdirs();
 
         List<PreviewScreenshot> screenshots = readScreenshots(settings.getAsJsonArray("screenshots"));
-
+        List<Long> atMillis = readStrings(settings, "atMillis").stream().map(Long::valueOf).toList();
         PreviewRenderingResult result;
-        List<Integer> densityDpis = new ArrayList<>();
-        List<Integer> parameterIndices = new ArrayList<>();
-        List<Integer> parameterCounts = new ArrayList<>();
-        List<Boolean> parameterizedResults = new ArrayList<>();
-        List<String> instanceIds = new ArrayList<>();
-        List<String> displayNames = new ArrayList<>();
-        List<String> parameterNames = new ArrayList<>();
+        List<JsonObject> metadata = new ArrayList<>();
         Renderer rendererToClose = null;
         try {
             RenderEnvironmentBootstrapper bootstrapper = new RenderEnvironmentBootstrapper(
@@ -89,62 +80,58 @@ public final class ComposePreviewRenderLauncher {
             List<PreviewScreenshotResult> results = new ArrayList<>();
             Renderer renderer = bootstrapper.bootstrap();
             rendererToClose = renderer;
-            {
-                for (PreviewScreenshot screenshot : screenshots) {
-                    // Keep failed compositions/dispatcher state out of the next card.
-                    refreshProjectClasses(renderer, settings);
-                    ScreenshotPreviewElement previewElement = null;
-                    try {
-                        previewElement = screenshot.toPreviewElement(renderer.getModule());
-                    } catch (Throwable ignored) {
-                        // Metadata is optional; rendering still uses the screenshot itself.
+            for (PreviewScreenshot screenshot : screenshots) {
+                // Keep failed compositions/dispatcher state out of the next card.
+                RendererApi.refreshProjectClasses(renderer, settings);
+                ScreenshotPreviewElement element = null;
+                try {
+                    element = screenshot.toPreviewElement(renderer.getModule());
+                } catch (Exception | LinkageError ignored) {
+                    // Metadata is optional; rendering still uses the screenshot itself.
+                }
+                Integer dpi = element == null ? null : RendererApi.resolveDensityDpi(renderer, element);
+                List<PreviewInstanceMetadata> instances = element == null ? List.of() : resolvePreviewMetadata(element);
+                List<JsonObject> animations = new ArrayList<>();
+                List<PreviewScreenshotResult> rows;
+                try {
+                    rows = RendererApi.render(renderer, screenshot, outputFolder, atMillis, animations);
+                    if (rows.isEmpty()) {
+                        throw new IllegalStateException("Renderer returned no instances for " + screenshot.getPreviewId());
                     }
-                    Integer densityDpi = previewElement == null
-                            ? null : resolveDensityDpi(renderer, previewElement);
-                    List<PreviewInstanceMetadata> previewMetadata =
-                            previewElement == null
-                                    ? new ArrayList<>()
-                                    : resolvePreviewMetadata(previewElement);
-                    List<PreviewScreenshotResult> screenshotResults;
-                    try {
-                        screenshotResults = renderer.render(screenshot, outputFolder);
-                    } catch (Throwable failure) {
-                        // Class loading/element failures belong to this card, not the batch.
-                        screenshotResults = java.util.Collections.singletonList(
-                                failureResult(screenshot, failure));
+                } catch (VirtualMachineError fatal) {
+                    throw fatal;
+                } catch (Throwable failure) {
+                    // Class loading/element failures belong to this card, not the batch.
+                    rows = List.of(RendererApi.failureResult(screenshot, failure));
+                    animations.clear();
+                }
+                results.addAll(rows);
+                boolean parameterized = screenshot instanceof ComposeScreenshot compose && !compose.getMethodParams().isEmpty();
+                for (int index = 0; index < rows.size(); index++) {
+                    JsonObject extra = new JsonObject();
+                    if (dpi != null) extra.addProperty("densityDpi", dpi);
+                    if (parameterized) {
+                        extra.addProperty("parameterIndex", index);
+                        extra.addProperty("parameterCount", rows.size());
                     }
-                    results.addAll(screenshotResults);
-                    boolean parameterized = screenshot instanceof ComposeScreenshot
-                            && !((ComposeScreenshot) screenshot).getMethodParams().isEmpty();
-                    for (int index = 0; index < screenshotResults.size(); index++) {
-                        densityDpis.add(densityDpi);
-                        parameterIndices.add(index);
-                        parameterCounts.add(screenshotResults.size());
-                        parameterizedResults.add(parameterized);
-                        PreviewInstanceMetadata metadata = index < previewMetadata.size()
-                                ? previewMetadata.get(index) : null;
-                        instanceIds.add(metadata == null ? null : metadata.instanceId);
-                        displayNames.add(metadata == null ? null : metadata.displayName);
-                        parameterNames.add(metadata == null ? null : metadata.parameterName);
+                    if (index < instances.size()) {
+                        PreviewInstanceMetadata instance = instances.get(index);
+                        if (instance.instanceId != null) extra.addProperty("instanceId", instance.instanceId);
+                        if (instance.displayName != null) extra.addProperty("displayName", instance.displayName);
+                        if (instance.parameterName != null) extra.addProperty("parameterName", instance.parameterName);
                     }
+                    if (!animations.isEmpty() && animations.get(index) != null) extra.add("animation", animations.get(index));
+                    metadata.add(extra);
                 }
             }
             result = new PreviewRenderingResult(null, results);
         } catch (Throwable failure) {
             result = new PreviewRenderingResult(stackTraceOf(failure), new ArrayList<>());
-            densityDpis.clear();
-            parameterIndices.clear();
-            parameterCounts.clear();
-            parameterizedResults.clear();
-            instanceIds.clear();
-            displayNames.clear();
-            parameterNames.clear();
+            metadata.clear();
         }
 
         try {
-            writeResult(resultsFilePath, result, densityDpis, parameterIndices,
-                    parameterCounts, parameterizedResults, instanceIds, displayNames,
-                    parameterNames);
+            writeResult(resultsFilePath, result, metadata);
         } finally {
             if (rendererToClose != null) {
                 Renderer renderer = rendererToClose;
@@ -174,52 +161,6 @@ public final class ComposePreviewRenderLauncher {
         return failures == 0 ? 0 : 1;
     }
 
-    private static void refreshProjectClasses(Renderer renderer, JsonObject settings)
-            throws ReflectiveOperationException {
-        try {
-            Renderer.class.getMethod("refreshClassPath", List.class, List.class)
-                    .invoke(renderer, readStrings(settings, "classPath"),
-                            readStrings(settings, "projectClassPath"));
-        } catch (NoSuchMethodException olderRenderer) {
-            // Alpha16 has no public classpath refresh API.
-        }
-    }
-
-    private static PreviewScreenshotResult failureResult(PreviewScreenshot screenshot, Throwable failure)
-            throws ReflectiveOperationException {
-        ScreenshotError error = new ScreenshotError(failure);
-        try {
-            // Alpha17 adds display/tree fields and requires a non-null image path.
-            return PreviewScreenshotResult.class
-                    .getConstructor(String.class, String.class, String.class, ScreenshotError.class,
-                            String.class, List.class, String.class)
-                    .newInstance(screenshot.getPreviewId(), screenshot.getMethodFQN(), "", error,
-                            null, java.util.Collections.emptyList(), null);
-        } catch (NoSuchMethodException olderRenderer) {
-            return PreviewScreenshotResult.class
-                    .getConstructor(String.class, String.class, String.class, ScreenshotError.class)
-                    .newInstance(screenshot.getPreviewId(), screenshot.getMethodFQN(), "", error);
-        }
-    }
-
-    private static Integer resolveDensityDpi(
-            Renderer renderer, ScreenshotPreviewElement previewElement) {
-        try {
-            Field baseConfiguration = Renderer.class.getDeclaredField("baseConfiguration");
-            baseConfiguration.setAccessible(true);
-            Configuration configuration =
-                    ((Configuration) baseConfiguration.get(renderer)).clone();
-            PreviewConfigurationKt.applyTo(
-                    previewElement,
-                    configuration,
-                    ignored -> null);
-            int densityDpi = configuration.getDensity().getDpiValue();
-            return densityDpi > 0 ? densityDpi : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
     private static List<PreviewInstanceMetadata> resolvePreviewMetadata(
             ScreenshotPreviewElement previewElement) {
         List<PreviewInstanceMetadata> metadata = new ArrayList<>();
@@ -236,60 +177,24 @@ public final class ComposePreviewRenderLauncher {
                         instance.getDisplaySettings().getName(),
                         instance.getDisplaySettings().getParameterName()));
             }
-        } catch (Throwable ignored) {
+        } catch (Exception | LinkageError ignored) {
             metadata.clear();
         }
         return metadata;
     }
 
-    private static final class PreviewInstanceMetadata {
-        private final String instanceId;
-        private final String displayName;
-        private final String parameterName;
+    private record PreviewInstanceMetadata(String instanceId, String displayName, String parameterName) {}
 
-        private PreviewInstanceMetadata(
-                String instanceId, String displayName, String parameterName) {
-            this.instanceId = instanceId;
-            this.displayName = displayName;
-            this.parameterName = parameterName;
-        }
-    }
-
-    private static void writeResult(
-            String resultsFilePath,
-            PreviewRenderingResult result,
-            List<Integer> densityDpis,
-            List<Integer> parameterIndices,
-            List<Integer> parameterCounts,
-            List<Boolean> parameterizedResults,
-            List<String> instanceIds,
-            List<String> displayNames,
-            List<String> parameterNames) throws Exception {
+    private static void writeResult(String resultsFilePath, PreviewRenderingResult result,
+            List<JsonObject> metadata) throws Exception {
         StringWriter serialized = new StringWriter();
         com.android.tools.render.common.JsonSerializationKt.writePreviewRenderingResult(serialized, result);
         JsonObject json = JsonParser.parseString(serialized.toString()).getAsJsonObject();
-        JsonArray screenshotResults = json.getAsJsonArray("screenshotResults");
-        if (screenshotResults != null) {
-            for (int index = 0; index < screenshotResults.size() && index < densityDpis.size(); index++) {
-                Integer densityDpi = densityDpis.get(index);
-                JsonObject screenshotResult = screenshotResults.get(index).getAsJsonObject();
-                if (densityDpi != null) {
-                    screenshotResult.addProperty("densityDpi", densityDpi);
-                }
-                if (parameterizedResults.get(index)) {
-                    screenshotResult.addProperty("parameterIndex", parameterIndices.get(index));
-                    screenshotResult.addProperty("parameterCount", parameterCounts.get(index));
-                }
-                if (instanceIds.get(index) != null) {
-                    screenshotResult.addProperty("instanceId", instanceIds.get(index));
-                }
-                if (displayNames.get(index) != null) {
-                    screenshotResult.addProperty("displayName", displayNames.get(index));
-                }
-                if (parameterNames.get(index) != null) {
-                    screenshotResult.addProperty("parameterName", parameterNames.get(index));
-                }
-            }
+        JsonArray rows = json.getAsJsonArray("screenshotResults");
+        if (rows.size() != metadata.size()) throw new IllegalStateException("Renderer result count changed");
+        for (int index = 0; index < rows.size(); index++) {
+            JsonObject row = rows.get(index).getAsJsonObject();
+            metadata.get(index).entrySet().forEach(entry -> row.add(entry.getKey(), entry.getValue()));
         }
 
         File resultsFile = new File(resultsFilePath);
@@ -318,7 +223,7 @@ public final class ComposePreviewRenderLauncher {
             Map<String, String> previewParams = entry.has("previewParams")
                     ? readStringMap(entry.getAsJsonObject("previewParams"))
                     : new LinkedHashMap<>();
-            screenshots.add(new ComposeScreenshot(
+            screenshots.add(RendererApi.screenshot(
                     requireString(entry, "methodFQN"),
                     methodParams,
                     previewParams,
@@ -336,7 +241,7 @@ public final class ComposePreviewRenderLauncher {
         return values;
     }
 
-    private static List<String> readStrings(JsonObject settings, String name) {
+    static List<String> readStrings(JsonObject settings, String name) {
         List<String> values = new ArrayList<>();
         JsonArray array = settings.getAsJsonArray(name);
         if (array != null) {

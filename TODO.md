@@ -2,14 +2,11 @@
 
 ## Replace the custom launcher with the official standalone renderer CLI
 
-- [ ] Track Google Maven `com.android.tools.compose:compose-preview-renderer`
-  releases. The current pin is `0.0.1-alpha17`; Studio main is not a released
-  binary. Alpha17 passed Android (21 results), independent AGP 9.3 KMP resources,
-  callback settling and mixed healthy/failing-card probes on Java 21 with
-  layoutlib 17.0.4 (the initial alpha17 adoption used Java 17/layoutlib 16.1). The public
-  refreshClassPath API is called per top-level screenshot to isolate project
-  compositions/dispatcher state. The earlier missing-class probe now reports an
-  error after a healthy card. This does not enable warm/tree/inflate features.
+- [x] Migrate static rendering to published alpha18 and layoutlib 17.1.1.
+  Keep detector 32.5.1, disable duplicate discovery and renew project classes
+  per card. Verify the launcher against the real renderer JAR in JVM tests.
+- [x] Sample explicit animation timestamps in the CLI with separate static
+  diagnostics, frame PNGs and a manifest. No persistent renderer is required.
 - [ ] Verify that the published official entry point forwards `rClassJars` and
   renders our Android and AGP-9.3 KMP resource fixtures correctly.
 - [ ] Require per-screenshot class-loading/element failures to preserve healthy
@@ -89,7 +86,7 @@
   remain outside this guarantee.
 - [ ] Component-specific rendering for androidTest/unitTest/screenshotTest and
   other tests; currently reject these instead of silently using main artifacts.
-- [ ] Full interactive/animation Preview and live canvas resizing.
+- [ ] Interactive Preview, Emacs animation playback and live canvas resizing.
 - [ ] Bound model/launcher cache disk usage. `cache prune` currently handles
   marked run artifacts only; model snapshots are intentionally not auto-deleted.
 - [x] Native Windows distribution and Scoop install/launcher/doctor CI.
